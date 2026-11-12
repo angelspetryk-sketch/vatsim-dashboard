@@ -335,6 +335,8 @@ GROUPS = {
     "VATSIM Iran": {"prefixes": ("TEH","OI"), "min_hours": 3, "flags": ["ir"]},
     "Caucasus ACC": {"prefixes": ("UB","UD","UG","UR"), "min_hours": 3, "flags": ["az"]},
     "vACC Ukraine": {"prefixes": ("UK",), "min_hours": 3, "flags": ["ua"]},
+    "vACC-THA": {"prefixes": ("VT",), "min_hours": 3, "flags": ["th"]},
+
 }
 EDYY_DUTCH = {"EDYY_D_CTR"}
 EDYY_BELUX = {"EDYY_N_CTR","EDYY_K_CTR","EDYY_L_CTR","EDYY_O_CTR","EDYY_BRU_CTR","EDYY_BR_CTR","EDYY_O__CTR"}
