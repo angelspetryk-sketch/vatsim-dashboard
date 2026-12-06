@@ -1,12 +1,82 @@
-from flask import Flask, render_template, request
-import requests, warnings, time
+from flask import Flask, render_template, request, make_response
+import requests, warnings, time, json, urllib.parse, os, re, tempfile
 from datetime import datetime, timedelta
 from collections import defaultdict
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 app = Flask(__name__)
+app.config["TEMPLATES_AUTO_RELOAD"] = True
 CACHE = {}
 CACHE_TTL = 300
 LIVE_TTL = 60
+COOKIE_NAME = "vatsim_prefs"
+COOKIE_MAX_AGE = 365 * 24 * 3600
+NAMES_DB_PATH = os.path.join(tempfile.gettempdir(), "vatsim_dashboard_names.json")
+
+def load_names_db():
+    try:
+        if os.path.exists(NAMES_DB_PATH):
+            with open(NAMES_DB_PATH, "r", encoding="utf-8") as f:
+                d = json.load(f)
+                if isinstance(d, dict):
+                    return {str(k): str(v) for k, v in d.items() if v}
+    except Exception:
+        pass
+    return {}
+
+KNOWN_NAMES = load_names_db()
+_LAST_NAMES_SAVE = 0.0
+
+def save_names_db(force=False):
+    global _LAST_NAMES_SAVE
+    now = time.time()
+    if not force and (now - _LAST_NAMES_SAVE < 30):
+        return
+    try:
+        with open(NAMES_DB_PATH, "w", encoding="utf-8") as f:
+            json.dump(KNOWN_NAMES, f, ensure_ascii=False)
+        _LAST_NAMES_SAVE = now
+    except Exception:
+        pass
+
+def clean_person_name(raw_name, cid="", strip_icao=False):
+    if not raw_name:
+        return None
+    ns = str(raw_name).strip()
+    if strip_icao:
+        cleaned = re.sub(r"\s+[A-Z]{4}$", "", ns).strip()
+        if len(cleaned) >= 2:
+            ns = cleaned
+    if not ns or ns.isdigit() or re.fullmatch(r"[\d\s_\-]+", ns):
+        return None
+    if ns.lower() in ("none", "null", "unknown", str(cid).lower()):
+        return None
+    return ns
+
+def read_prefs_cookie(req):
+    raw = req.cookies.get(COOKIE_NAME)
+    if not raw:
+        return {"default_cid": "", "last_cid": "", "mode": "rolling", "sort": "hours", "profiles": [], "cid_cfg": {}}
+    try:
+        decoded = urllib.parse.unquote(raw)
+        data = json.loads(decoded)
+        if not isinstance(data, dict):
+            raise ValueError()
+        data.setdefault("default_cid", "")
+        data.setdefault("last_cid", "")
+        data.setdefault("mode", "rolling")
+        data.setdefault("sort", "hours")
+        data.setdefault("profiles", [])
+        data.setdefault("cid_cfg", {})
+        return data
+    except Exception:
+        return {"default_cid": "", "last_cid": "", "mode": "rolling", "sort": "hours", "profiles": [], "cid_cfg": {}}
+
+def clear_cid_cache(cid):
+    prefix_tuple = (f"member:{cid}", f"noname:{cid}", f"live:{cid}", f"sessions:{cid}:")
+    for k in list(CACHE.keys()):
+        if k in prefix_tuple[:3] or k.startswith(prefix_tuple[3]):
+            del CACHE[k]
+    CACHE.pop("live:feed_all", None)
 MODE_LABELS = {
     "rolling": "Rolling 3M",
     "rolling2": "Rolling 2M",
@@ -60,8 +130,12 @@ def fetch_member_info(cid):
     c = cache_get(k)
     if c is not None: return c
     info = {"name": None, "rating": None, "rating_code": "", "division": None, "subdivision": None}
+    headers = {"Accept": "application/json"}
+    api_key = os.environ.get("VATSIM_API_KEY", "").strip()
+    if api_key:
+        headers["X-API-Key"] = api_key
     try:
-        r = requests.get(f"https://api.vatsim.net/v2/members/{cid}", headers={'Accept':'application/json'}, timeout=10)
+        r = requests.get(f"https://api.vatsim.net/v2/members/{cid}", headers=headers, timeout=8)
         if r.status_code == 200:
             j = r.json()
             rtg = j.get("rating", 0)
@@ -69,54 +143,117 @@ def fetch_member_info(cid):
             info["rating_code"] = RATING_MAP.get(rtg, "")
             info["division"] = j.get("division_id")
             info["subdivision"] = j.get("subdivision_id")
-            raw_name = j.get("name") or j.get("full_name") or j.get("name_first")
-            if raw_name:
-                ns = str(raw_name).strip()
-                if not ns.isdigit() and ns.lower() not in ("none", "null", "unknown", str(cid)):
-                    info["name"] = ns
+            first = str(j.get("name_first") or "").strip()
+            last = str(j.get("name_last") or "").strip()
+            combined = f"{first} {last}".strip() if (first or last) else ""
+            raw_name = j.get("name") or j.get("full_name") or combined
+            cn = clean_person_name(raw_name, cid)
+            if cn:
+                info["name"] = cn
+                KNOWN_NAMES[str(cid)] = cn
+                save_names_db()
     except Exception:
         pass
     cache_set(k, info)
     return info
 
-def fetch_pilot_name(cid):
-    k = f"pilot:{cid}"
-    c = cache_get(k)
-    if c is not None: return c
+def get_vatsim_live_feed():
+    c = cache_get("live:feed_all")
+    if c is not None:
+        return c
+    feed = {"controllers_by_cid": {}}
     try:
-        pr = requests.get(f"https://api.vatsim.net/api/ratings/{cid}/", headers={'Accept':'application/json'}, timeout=10)
-        if pr.status_code == 200:
-            j = pr.json()
-            raw_name = j.get("name") or j.get("full_name")
-            if raw_name:
-                ns = str(raw_name).strip()
-                if not ns.isdigit() and ns.lower() not in ("none", "null", "unknown", str(cid)):
-                    cache_set(k, ns); return ns
+        r = requests.get("https://data.vatsim.net/v3/vatsim-data.json", timeout=8)
+        if r.status_code == 200:
+            j = r.json()
+            new_names = False
+            for section, strip_ic in (("prefiles", True), ("pilots", True), ("atis", False), ("controllers", False)):
+                for item in j.get(section, []):
+                    icid = str(item.get("cid", "")).strip()
+                    if not icid:
+                        continue
+                    cn = clean_person_name(item.get("name"), icid, strip_icao=strip_ic)
+                    if cn and KNOWN_NAMES.get(icid) != cn:
+                        KNOWN_NAMES[icid] = cn
+                        new_names = True
+                    if section == "controllers":
+                        feed["controllers_by_cid"][icid] = {
+                            "online": True,
+                            "callsign": item.get("callsign"),
+                            "frequency": item.get("frequency"),
+                            "name": cn
+                        }
+            if new_names:
+                save_names_db()
     except Exception:
         pass
-    cache_set(k, None); return None
+    cache_set("live:feed_all", feed)
+    return feed
 
 def fetch_live_status(cid):
-    k = f"live:{cid}"
-    c = cache_get(k)
-    if c is not None: return c
+    feed = get_vatsim_live_feed()
+    c_ = feed.get("controllers_by_cid", {}).get(str(cid))
+    if c_:
+        return c_
+    return {"online": False, "name": KNOWN_NAMES.get(str(cid))}
+
+def fetch_vatusa_name(cid):
     try:
-        r = requests.get("https://data.vatsim.net/v3/vatsim-data.json", timeout=10)
+        r = requests.get(f"https://api.vatusa.net/v2/user/{cid}", headers={"Accept": "application/json"}, timeout=4)
         if r.status_code == 200:
-            for c_ in r.json().get("controllers", []):
-                if str(c_.get("cid")) == str(cid):
-                    raw_name = c_.get("name")
-                    clean_name = None
-                    if raw_name:
-                        ns = str(raw_name).strip()
-                        if not ns.isdigit() and ns.lower() not in ("none", "null", "unknown", str(cid)):
-                            clean_name = ns
-                    res = {"online": True, "callsign": c_.get("callsign"), "frequency": c_.get("frequency"), "name": clean_name}
-                    cache_set(k, res); return res
+            d = r.json().get("data", {})
+            if isinstance(d, dict):
+                fn = str(d.get("fname") or "").strip()
+                ln = str(d.get("lname") or "").strip()
+                cn = clean_person_name(f"{fn} {ln}".strip(), cid)
+                if cn:
+                    KNOWN_NAMES[str(cid)] = cn
+                    save_names_db(force=True)
+                    return cn
     except Exception:
         pass
-    res = {"online": False, "name": None}
-    cache_set(k, res); return res
+    return None
+
+def resolve_member_name(cid, member_info=None, live_status=None):
+    scid = str(cid).strip()
+    if not scid.isdigit():
+        return None
+    if live_status and live_status.get("name"):
+        return live_status["name"]
+    if member_info and member_info.get("name"):
+        return member_info["name"]
+    get_vatsim_live_feed()
+    if scid in KNOWN_NAMES:
+        return KNOWN_NAMES[scid]
+    if cache_get(f"noname:{scid}") is not None:
+        return None
+    vn = fetch_vatusa_name(scid)
+    if vn:
+        return vn
+    if member_info is None:
+        mi = fetch_member_info(scid)
+        if mi.get("name"):
+            return mi["name"]
+    cache_set(f"noname:{scid}", True)
+    return None
+
+def enrich_saved_profiles(profiles):
+    changed = False
+    out = []
+    for p in profiles:
+        if not isinstance(p, dict) or not str(p.get("cid", "")).isdigit():
+            continue
+        p = dict(p)
+        pcid = str(p["cid"])
+        if not p.get("name"):
+            nm = KNOWN_NAMES.get(pcid) or resolve_member_name(pcid)
+            if nm:
+                p["name"] = nm
+                changed = True
+        elif pcid not in KNOWN_NAMES and clean_person_name(p.get("name"), pcid):
+            KNOWN_NAMES[pcid] = p["name"]
+        out.append(p)
+    return out, changed
 
 def fetch_sessions(cid, start_date):
     k = f"sessions:{cid}:{start_date}"
@@ -350,12 +487,49 @@ def classify(cs):
 
 @app.route("/", methods=["GET"])
 def home():
+    prefs = read_prefs_cookie(request)
+    is_shared = request.args.get("shared") == "1"
+    is_welcome = request.args.get("welcome") == "1"
+
     raw_cid = request.args.get("cid")
+    if raw_cid is None and not is_welcome:
+        auto_cid = (prefs.get("default_cid") or prefs.get("last_cid") or "").strip()
+        if auto_cid.isdigit():
+            raw_cid = auto_cid
+
     cid = raw_cid.strip() if raw_cid is not None else ""
-    sort_by = request.args.get("sort", "hours")
-    mode = request.args.get("mode", "rolling")
-    excluded = set(filter(None, request.args.get("exclude", "").split("|")))
-    home_override = request.args.get("home", "").strip()
+
+    if "sort" in request.args or is_shared:
+        sort_by = request.args.get("sort", "hours")
+    else:
+        sort_by = prefs.get("sort", "hours")
+    if sort_by not in ("hours", "last"):
+        sort_by = "hours"
+
+    if "mode" in request.args or is_shared:
+        mode = request.args.get("mode", "rolling")
+    else:
+        mode = prefs.get("mode", "rolling")
+
+    saved_cid_cfg = prefs.get("cid_cfg", {}).get(cid, {}) if (cid and not is_shared) else {}
+
+    if "exclude" in request.args or is_shared:
+        excluded = set(filter(None, request.args.get("exclude", "").split("|")))
+    else:
+        excluded = set(filter(None, saved_cid_cfg.get("excluded", [])))
+
+    if "home" in request.args or is_shared:
+        home_override = request.args.get("home", "").strip()
+    else:
+        home_override = str(saved_cid_cfg.get("home", "")).strip()
+
+    if "pin" in request.args or is_shared:
+        pinned = set(filter(None, request.args.get("pin", "").split("|")))
+    else:
+        pinned = set(filter(None, saved_cid_cfg.get("pinned", [])))
+
+    if cid and cid.isdigit() and request.args.get("refresh") == "1":
+        clear_cid_cache(cid)
 
     cy = datetime.now().year; cm = datetime.now().month
     available_periods = ["h1"]
@@ -386,10 +560,14 @@ def home():
         period_countdown = {"label": mode.upper(),"end_date": until.strftime("%b %d, %Y"),"days_left": days_left,"total_days": total_days,"days_elapsed": days_elapsed,"pct_elapsed": pct_elapsed,"is_over": now_dt > until}
 
     def render_error(err_text):
+        enriched_profiles, prof_changed = enrich_saved_profiles(prefs.get("profiles", []))
+        prefs["profiles"] = enriched_profiles
         empty_heatmap = {"weeks": [], "month_labels": [], "total_hhmm": "00:00", "active_days": 0, "current_streak": 0, "best_streak": 0, "longest_break": 0, "has_data": False}
-        empty_period = {"has_data": False, "total_hhmm": "00:00", "home_name": None, "home_flags": [], "home_hhmm": "00:00", "visiting_hhmm": "00:00", "home_meets_50": False, "home_buffer_hhmm": "00:00", "home_need_hhmm": "00:00", "is_manual": False}
-        return render_template(
+        empty_period = {"has_data": False, "total_hhmm": "00:00", "home_name": None, "home_flags": [], "home_hhmm": "00:00", "visiting_hhmm": "00:00", "home_minutes": 0, "visiting_minutes": 0, "home_pct": 0, "visiting_pct": 0, "sessions_count": 0, "home_meets_50": False, "home_buffer_hhmm": "00:00", "home_need_hhmm": "00:00", "is_manual": False}
+        resp_err = make_response(render_template(
             "index.html",
+            active_cid=cid if not err_text else "",
+            sort_by=sort_by,
             results=[],
             request=request,
             mode=mode,
@@ -410,11 +588,18 @@ def home():
             streak_info=calc_streak_level(0),
             all_fulfilled=False,
             excluded=excluded,
+            pinned=pinned,
+            saved_profiles=enriched_profiles,
+            default_cid=prefs.get("default_cid", ""),
             period_countdown=period_countdown,
             selectable_homes=[],
             home_override=home_override,
             error_message=err_text
-        )
+        ))
+        if prof_changed and not is_shared:
+            encoded_cookie = urllib.parse.quote(json.dumps(prefs, separators=(",", ":")), safe="")
+            resp_err.set_cookie(COOKIE_NAME, encoded_cookie, max_age=COOKIE_MAX_AGE, path="/", samesite="Lax")
+        return resp_err
 
     if raw_cid is None:
         return render_error(None)
@@ -424,12 +609,8 @@ def home():
 
     member_info = fetch_member_info(cid)
     live_status = fetch_live_status(cid)
-    raw_pilot_name = member_info.get("name") or live_status.get("name") or fetch_pilot_name(cid)
-    pilot_name = None
-    if raw_pilot_name:
-        ns = str(raw_pilot_name).strip()
-        if not ns.isdigit() and ns.lower() not in ("none", "null", "unknown", str(cid)):
-            pilot_name = ns
+    existing_prof_name = next((p.get("name") for p in prefs.get("profiles", []) if isinstance(p, dict) and str(p.get("cid")) == cid and p.get("name")), None)
+    pilot_name = resolve_member_name(cid, member_info=member_info, live_status=live_status) or clean_person_name(existing_prof_name, cid)
 
     start_date = (datetime.now() - timedelta(days=548)).strftime("%Y-%m-%d")
     sr = fetch_sessions(cid, start_date)
@@ -513,9 +694,15 @@ def home():
     home_buffer = max(home_minutes - visiting_minutes, 0)
     home_need = max(visiting_minutes - home_minutes, 0)
     home_flags = GROUPS[home_name]["flags"] if home_name and home_name in GROUPS else []
+    home_pct = round(home_minutes / total_all_minutes * 100, 1) if total_all_minutes > 0 else 0
+    visiting_pct = round(visiting_minutes / total_all_minutes * 100, 1) if total_all_minutes > 0 else 0
     period_stats = {"total_hhmm": format_hhmm(total_all_minutes), "home_name": home_name,
                     "home_flags": home_flags, "home_hhmm": format_hhmm(home_minutes),
-                    "visiting_hhmm": format_hhmm(visiting_minutes), "home_meets_50": home_meets_50,
+                    "visiting_hhmm": format_hhmm(visiting_minutes),
+                    "home_minutes": round(home_minutes, 1), "visiting_minutes": round(visiting_minutes, 1),
+                    "home_pct": home_pct,
+                    "visiting_pct": visiting_pct, "sessions_count": len(filtered_data),
+                    "home_meets_50": home_meets_50,
                     "home_buffer_hhmm": format_hhmm(home_buffer), "home_need_hhmm": format_hhmm(home_need),
                     "has_data": total_all_minutes > 0, "is_manual": home_is_manual}
     goal_calc = None
@@ -573,29 +760,98 @@ def home():
         if st: fulfilled_count += 1
         else: not_fulfilled_count += 1
         exp = future_expiry(filtered_data, name, info["min_hours"])
+        exp_days = None
+        if exp not in ("Will not expire", "Not fulfilled", "Half/Quarter mode"):
+            try:
+                exp_days = (datetime.strptime(exp, "%Y-%m-%d").date() - datetime.utcnow().date()).days
+            except Exception:
+                exp_days = None
+        min_mins = info["min_hours"] * 60
+        min_pct = min(100.0, round(mins / min_mins * 100, 1)) if min_mins > 0 else 100.0
+        missing_hhmm = format_hhmm(max(0, min_mins - mins))
         ld = [s["start_dt"] for s in all_sessions if classify(s.get("callsign","").upper()) == name]
         if ld:
-            lc = max(ld); da = (datetime.utcnow() - lc).days; lct = f"{da}d ago"
+            lc = max(ld); da = (datetime.utcnow() - lc).days; lct = f"{da}d ago" if da > 0 else "Today"
         else: da = 999999; lct = "Never"
         results.append({"name": name, "flags": info["flags"], "minutes": mins,
                         "hours": round(hours,2), "hours_hhmm": format_hhmm(mins),
-                        "minimum": info["min_hours"], "minimum_hhmm": format_hhmm(info["min_hours"]*60),
+                        "minimum": info["min_hours"], "minimum_hhmm": format_hhmm(min_mins),
+                        "min_pct": min_pct, "missing_hhmm": missing_hhmm,
+                        "is_home": (name == home_name),
+                        "is_pinned": (name in pinned),
                         "percent": round(pct,1), "status": st, "expiry": exp,
+                        "expiry_days": exp_days,
                         "last_controlled": lct, "last_controlled_days": da,
                         "callsigns": callsigns_for(name)})
-    def esk(x):
-        e = x["expiry"]
-        if e == "Will not expire": return datetime.max
-        if e in ["Not fulfilled", "Half/Quarter mode"]: return datetime.min
-        try: return datetime.strptime(e, "%Y-%m-%d")
-        except: return datetime.max
-    if sort_by == "expiry": results.sort(key=esk)
-    elif sort_by == "last": results.sort(key=lambda x: x["last_controlled_days"])
-    else: results.sort(key=lambda x: x["hours"], reverse=True)
+    if sort_by == "last":
+        results.sort(key=lambda x: (0 if x["is_pinned"] else 1, x["last_controlled_days"]))
+    else:
+        results.sort(key=lambda x: (0 if x["is_pinned"] else 1, -x["hours"]))
+
     heatmap = build_heatmap(all_sessions, since.date(), until.date())
     streak_info = calc_streak_level(heatmap["current_streak"])
     all_fulfilled = fulfilled_count > 0 and not_fulfilled_count == 0
-    return render_template("index.html",results=results,request=request,mode=mode,mode_label=mode_label,available_quarters=available_quarters,available_periods=available_periods,pilot_name=pilot_name,member_info=member_info,live_status=live_status,fulfilled_count=fulfilled_count,not_fulfilled_count=not_fulfilled_count,top_callsigns=top_callsigns,all_callsigns=all_callsigns,position_breakdown=position_breakdown,period_stats=period_stats,goal_calc=goal_calc,heatmap=heatmap,streak_info=streak_info,all_fulfilled=all_fulfilled,excluded=excluded,period_countdown=period_countdown,selectable_homes=selectable_homes,home_override=home_override,error_message=None)
+
+    if not is_shared:
+        prefs["last_cid"] = cid
+        if not prefs.get("default_cid"):
+            prefs["default_cid"] = cid
+        prefs["mode"] = mode
+        prefs["sort"] = sort_by
+        other_profiles = [p for p in prefs.get("profiles", []) if isinstance(p, dict) and str(p.get("cid")) != cid]
+        other_profiles, _ = enrich_saved_profiles(other_profiles)
+        other_profiles.insert(0, {"cid": cid, "name": pilot_name or "", "rating": member_info.get("rating_code", "")})
+        prefs["profiles"] = other_profiles[:6]
+        cid_cfg_map = prefs.get("cid_cfg", {})
+        if not isinstance(cid_cfg_map, dict):
+            cid_cfg_map = {}
+        cid_cfg_map[cid] = {
+            "excluded": sorted(excluded),
+            "home": home_override,
+            "pinned": sorted(pinned)
+        }
+        # Keep at most 8 CID configs to ensure cookie stays compact
+        if len(cid_cfg_map) > 8:
+            keep_cids = {p["cid"] for p in prefs["profiles"]} | {cid}
+            cid_cfg_map = {k: v for k, v in cid_cfg_map.items() if k in keep_cids}
+        prefs["cid_cfg"] = cid_cfg_map
+
+    resp = make_response(render_template(
+        "index.html",
+        active_cid=cid,
+        sort_by=sort_by,
+        results=results,
+        request=request,
+        mode=mode,
+        mode_label=mode_label,
+        available_quarters=available_quarters,
+        available_periods=available_periods,
+        pilot_name=pilot_name,
+        member_info=member_info,
+        live_status=live_status,
+        fulfilled_count=fulfilled_count,
+        not_fulfilled_count=not_fulfilled_count,
+        top_callsigns=top_callsigns,
+        all_callsigns=all_callsigns,
+        position_breakdown=position_breakdown,
+        period_stats=period_stats,
+        goal_calc=goal_calc,
+        heatmap=heatmap,
+        streak_info=streak_info,
+        all_fulfilled=all_fulfilled,
+        excluded=excluded,
+        pinned=pinned,
+        saved_profiles=prefs.get("profiles", []),
+        default_cid=prefs.get("default_cid", ""),
+        period_countdown=period_countdown,
+        selectable_homes=selectable_homes,
+        home_override=home_override,
+        error_message=None
+    ))
+    if not is_shared:
+        encoded_cookie = urllib.parse.quote(json.dumps(prefs, separators=(",", ":")), safe="")
+        resp.set_cookie(COOKIE_NAME, encoded_cookie, max_age=COOKIE_MAX_AGE, path="/", samesite="Lax")
+    return resp
 
 if __name__ == "__main__":
     import os
