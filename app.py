@@ -437,7 +437,7 @@ def calc_streak_level(streak_days):
 GROUPS = {
     "VATSIM Germany": {"prefixes": ("ED",), "min_hours": 3, "flags": ["de"]},
     "TRvACC": {"prefixes": ("ANK","IST","LT"), "min_hours": 3, "flags": ["tr"]},
-    "VATSIM Egyptian vACC": {"prefixes": ("HE",), "min_hours": 3, "flags": ["eg"]},
+    "VATSIM Egyptian vACC": {"prefixes": ("HE",), "min_hours": 3, "visiting_min_hours": 2, "verified_note": "Verified 8.12.2026", "flags": ["eg"]},
     "Latvia vACC": {"prefixes": ("EV",), "min_hours": 3, "flags": ["lv"]},
     "Arabian vACC": {"prefixes": ("OO","OM"), "min_hours": 3, "flags": ["ae","om"]},
     "Saudi Arabia vACC": {"prefixes": ("OE",), "min_hours": 3, "flags": ["sa"]},
@@ -705,13 +705,19 @@ def home():
                     "home_meets_50": home_meets_50,
                     "home_buffer_hhmm": format_hhmm(home_buffer), "home_need_hhmm": format_hhmm(home_need),
                     "has_data": total_all_minutes > 0, "is_manual": home_is_manual}
+    def get_effective_min_hours(div_name):
+        g = GROUPS[div_name]
+        if div_name != home_name and "visiting_min_hours" in g:
+            return g["visiting_min_hours"]
+        return g["min_hours"]
+
     goal_calc = None
     if total_all_minutes > 0 and home_name:
-        MIN_MIN = 3 * 60
+        home_req_min = get_effective_min_hours(home_name) * 60
         visiting_divs = {name: totals[name] for name in active_groups if name != home_name and name not in excluded}
-        visiting_need = sum(max(0, MIN_MIN - m) for m in visiting_divs.values())
-        home_min_need = max(0, MIN_MIN - home_minutes)
-        future_visiting = sum(max(m, MIN_MIN) for m in visiting_divs.values())
+        visiting_need = sum(max(0, get_effective_min_hours(vn) * 60 - m) for vn, m in visiting_divs.items())
+        home_min_need = max(0, home_req_min - home_minutes)
+        future_visiting = sum(max(m, get_effective_min_hours(vn) * 60) for vn, m in visiting_divs.items())
         home_for_50_total = max(0, future_visiting - home_minutes)
         home_add_total = max(home_min_need, home_for_50_total)
         home_50_now = max(0, visiting_minutes - home_minutes)
@@ -756,17 +762,20 @@ def home():
         if name not in active_groups or name in excluded: continue
         mins = totals[name]; hours = mins / 60
         pct = (mins / total_all_minutes * 100) if total_all_minutes else 0
-        st = hours >= info["min_hours"]
+        is_home_div = (name == home_name)
+        eff_min_hours = get_effective_min_hours(name)
+        verified_note = info.get("verified_note") if (not is_home_div and "visiting_min_hours" in info) else None
+        st = hours >= eff_min_hours
         if st: fulfilled_count += 1
         else: not_fulfilled_count += 1
-        exp = future_expiry(filtered_data, name, info["min_hours"])
+        exp = future_expiry(filtered_data, name, eff_min_hours)
         exp_days = None
         if exp not in ("Will not expire", "Not fulfilled", "Half/Quarter mode"):
             try:
                 exp_days = (datetime.strptime(exp, "%Y-%m-%d").date() - datetime.utcnow().date()).days
             except Exception:
                 exp_days = None
-        min_mins = info["min_hours"] * 60
+        min_mins = eff_min_hours * 60
         min_pct = min(100.0, round(mins / min_mins * 100, 1)) if min_mins > 0 else 100.0
         missing_hhmm = format_hhmm(max(0, min_mins - mins))
         ld = [s["start_dt"] for s in all_sessions if classify(s.get("callsign","").upper()) == name]
@@ -775,9 +784,10 @@ def home():
         else: da = 999999; lct = "Never"
         results.append({"name": name, "flags": info["flags"], "minutes": mins,
                         "hours": round(hours,2), "hours_hhmm": format_hhmm(mins),
-                        "minimum": info["min_hours"], "minimum_hhmm": format_hhmm(min_mins),
+                        "minimum": eff_min_hours, "minimum_hhmm": format_hhmm(min_mins),
+                        "verified_note": verified_note,
                         "min_pct": min_pct, "missing_hhmm": missing_hhmm,
-                        "is_home": (name == home_name),
+                        "is_home": is_home_div,
                         "is_pinned": (name in pinned),
                         "percent": round(pct,1), "status": st, "expiry": exp,
                         "expiry_days": exp_days,
