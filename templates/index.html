@@ -14,10 +14,9 @@
 <script>
 (function(){
     try { localStorage.removeItem("theme"); } catch(e) {}
-    var h = new Date().getHours();
-    var isDay = (h >= 7 && h < 19);
-    document.documentElement.setAttribute("data-theme", isDay ? "light" : "dark");
-    if (isDay) document.documentElement.classList.add("preload-light");
+    var isLight = !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches);
+    document.documentElement.setAttribute("data-theme", isLight ? "light" : "dark");
+    if (isLight) document.documentElement.classList.add("preload-light");
 })();
 </script>
 <style>
@@ -96,7 +95,7 @@ body {
 }
 
 .app-shell {
-    max-width: 1460px;
+    max-width: 1520px;
     margin: 0 auto;
     padding: 0 16px 24px;
 }
@@ -114,7 +113,7 @@ body {
 }
 
 .topbar-inner {
-    max-width: 1460px;
+    max-width: 1520px;
     margin: 0 auto;
     padding: 8px 16px;
     display: flex;
@@ -514,26 +513,133 @@ body {
     text-align: center;
 }
 
-/* 3-Column Side-by-Side Bento Overview */
+/* 3-Item Side-by-Side Bento Row (Home | 12M Activity | Slide-Out Positions on Right) */
 .bento-grid {
-    display: grid;
-    grid-template-columns: 335px 335px minmax(0, 1fr);
+    display: flex;
     gap: 12px;
     margin-bottom: 14px;
     align-items: stretch;
 }
-@media (max-width: 1260px) {
+.bento-home {
+    flex: 0 0 330px;
+    width: 330px;
+}
+.bento-heatmap {
+    flex: 1 1 0%;
+    min-width: 0;
+}
+
+/* Right-Side Slide-Out Panel for Positions & Top Callsigns */
+.pos-side {
+    flex: 0 0 44px;
+    width: 44px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    box-shadow: var(--shadow-sm);
+    overflow: hidden;
+    position: relative;
+    transition: width 0.28s cubic-bezier(.16, 1, 0.3, 1), flex-basis 0.28s cubic-bezier(.16, 1, 0.3, 1), border-color 0.15s;
+}
+.pos-side:not(.open):hover {
+    border-color: var(--primary);
+    background: var(--surface-hover);
+}
+.pos-side.open {
+    flex: 0 0 328px;
+    width: 328px;
+}
+
+.pos-side-collapsed-tab {
+    width: 44px;
+    height: 100%;
+    min-height: 180px;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 12px 0;
+}
+.pos-side-collapsed-tab:hover {
+    color: var(--primary);
+}
+.pos-side.open .pos-side-collapsed-tab {
+    display: none;
+}
+.pos-side-vtext {
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+}
+.pos-side-arrow {
+    font-size: 11px;
+    color: var(--primary);
+    background: var(--primary-soft);
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.pos-side-expanded {
+    display: none;
+    width: 326px;
+    padding: 12px 14px;
+    height: 100%;
+    flex-direction: column;
+    justify-content: space-between;
+}
+.pos-side.open .pos-side-expanded {
+    display: flex;
+}
+
+@media (max-width: 1220px) {
     .bento-grid {
-        grid-template-columns: 1fr 1fr;
+        flex-direction: column;
     }
-    .bento-heatmap {
-        grid-column: 1 / -1;
+    .bento-home {
+        flex: 1 1 auto;
+        width: 100%;
+    }
+    .pos-side,
+    .pos-side.open {
+        flex: 1 1 auto;
+        width: 100%;
+    }
+    .pos-side-collapsed-tab {
+        width: 100%;
+        min-height: 0;
+        flex-direction: row;
+        justify-content: space-between;
+        padding: 9px 14px;
+    }
+    .pos-side-vtext {
+        writing-mode: horizontal-tb;
+        transform: none;
+        font-size: 12.5px;
+    }
+    .pos-side-expanded {
+        width: 100%;
     }
 }
-@media (max-width: 760px) {
-    .bento-grid {
-        grid-template-columns: 1fr;
-    }
+
+.verified-note {
+    font-size: 9.5px;
+    font-weight: 400;
+    font-style: italic;
+    color: var(--text-muted);
+    opacity: 0.55;
+    margin-left: 5px;
 }
 
 .bento-card {
@@ -1121,20 +1227,6 @@ body.period-hl .heatmap-cell:not(.in-period):not(.empty):not(.legend-box) {
 .home-option:hover { border-color: var(--primary); }
 .home-option.active { background: var(--primary-soft); border-color: var(--primary); color: var(--primary); }
 
-/* Simulator Sliders */
-.sim-control {
-    background: var(--surface-2);
-    border: 1px solid var(--border-subtle);
-    border-radius: 10px;
-    padding: 10px 12px;
-    margin-bottom: 10px;
-}
-.sim-control input[type="range"] {
-    width: 100%;
-    accent-color: var(--primary);
-    cursor: pointer;
-}
-
 /* Loading Overlay */
 #loading-overlay {
     position: fixed;
@@ -1252,11 +1344,6 @@ body.period-hl .heatmap-cell:not(.in-period):not(.empty):not(.legend-box) {
 
         <!-- Quick Actions -->
         <div class="top-actions">
-            {% if period_stats.has_data and period_stats.home_name %}
-            <button class="action-btn" type="button" onclick="openSimulator()" title="50% Rule What-If Simulator">
-                🧮 <span>What-If</span>
-            </button>
-            {% endif %}
             <button class="action-btn" type="button" onclick="shareURL(this)" title="Copy shareable link">
                 🔗 <span>Share</span>
             </button>
@@ -1290,8 +1377,8 @@ body.period-hl .heatmap-cell:not(.in-period):not(.empty):not(.legend-box) {
         </p>
         <div class="welcome-features">
             <div class="welcome-feat">
-                <b style="display:block;margin-bottom:3px;">🏠 50% Home Rule &amp; What-If</b>
-                <span style="color:var(--text-muted);font-size:12px;">Instant Home vs. Visiting balance, missing hours breakdown, and session simulator.</span>
+                <b style="display:block;margin-bottom:3px;">🏠 50% Home Rule &amp; Goals</b>
+                <span style="color:var(--text-muted);font-size:12px;">Instant Home vs. Visiting balance and exact missing hours breakdown.</span>
             </div>
             <div class="welcome-feat">
                 <b style="display:block;margin-bottom:3px;">⚡ Auto-Saved Setup</b>
@@ -1371,12 +1458,12 @@ body.period-hl .heatmap-cell:not(.in-period):not(.empty):not(.legend-box) {
         </div>
     </section>
 
-    <!-- Side-by-Side 3-Column Bento Overview -->
-    {% if period_stats.has_data or position_breakdown or heatmap.has_data %}
+    <!-- Side-by-Side Bento Overview (Home | 12M Activity | Slide-Out Positions on Right) -->
+    {% if period_stats.has_data or heatmap.has_data or position_breakdown or top_callsigns %}
     <section class="bento-grid">
 
         <!-- Column 1: Home vs Visiting 50% Rule & Goal Calc -->
-        <div class="card-panel bento-card">
+        <div class="card-panel bento-card bento-home">
             <div>
                 <div class="card-head-compact">
                     <h6>🏠 Home vs. Visiting ({{ mode_label }})</h6>
@@ -1407,9 +1494,8 @@ body.period-hl .heatmap-cell:not(.in-period):not(.empty):not(.legend-box) {
                         <b>{{ period_stats.home_name }}</b>
                         {% if period_stats.is_manual %}<span class="home-manual-badge">manual</span>{% endif %}
                     </div>
-                    <div class="d-flex gap-1">
+                    <div>
                         <button type="button" class="mini-link-btn" onclick="document.getElementById('home-modal').classList.add('show')">Change</button>
-                        <button type="button" class="mini-link-btn" onclick="openSimulator()">🧮 Sim</button>
                     </div>
                 </div>
 
@@ -1419,8 +1505,8 @@ body.period-hl .heatmap-cell:not(.in-period):not(.empty):not(.legend-box) {
                     <ul>
                         {% if goal_calc.home_50_now_hhmm != "00:00" %}<li>50% in Home now: <b class="mono">{{ goal_calc.home_50_now_hhmm }}</b></li>{% endif %}
                         {% if goal_calc.home_min_need_hhmm != "00:00" %}<li>3h min in Home: <b class="mono">{{ goal_calc.home_min_need_hhmm }}</b></li>{% endif %}
-                        {% if goal_calc.visiting_need_hhmm != "00:00" %}<li>3h in visiting divs: <b class="mono">{{ goal_calc.visiting_need_hhmm }}</b></li>{% endif %}
-                        {% if goal_calc.home_for_50_total_hhmm != "00:00" %}<li>Home extra after all 3h: <b class="mono">{{ goal_calc.home_for_50_total_hhmm }}</b></li>{% endif %}
+                        {% if goal_calc.visiting_need_hhmm != "00:00" %}<li>Min. in visiting divs: <b class="mono">{{ goal_calc.visiting_need_hhmm }}</b></li>{% endif %}
+                        {% if goal_calc.home_for_50_total_hhmm != "00:00" %}<li>Home extra after all mins: <b class="mono">{{ goal_calc.home_for_50_total_hhmm }}</b></li>{% endif %}
                     </ul>
                 </div>
                 {% elif goal_calc and goal_calc.visiting_afford_min and goal_calc.visiting_afford_min > 0 %}
@@ -1434,53 +1520,7 @@ body.period-hl .heatmap-cell:not(.in-period):not(.empty):not(.legend-box) {
             </div>
         </div>
 
-        <!-- Column 2: Positions + Top Callsigns Combined -->
-        <div class="card-panel bento-card">
-            <div>
-                <div class="card-head-compact">
-                    <h6>📡 Positions &amp; Top Callsigns</h6>
-                    {% if all_callsigns|length > 4 %}
-                    <button type="button" class="mini-link-btn" onclick="document.getElementById('callsigns-modal').classList.add('show')">All {{ all_callsigns|length }} →</button>
-                    {% endif %}
-                </div>
-
-                {% if position_breakdown %}
-                <div class="pos-bar">
-                    {% for p in position_breakdown %}
-                    <div class="pos-segment" style="width:{{ p.percent }}%;background:{{ p.color }};" title="{{ p.icon }} {{ p.code }} ({{ p.name }}): {{ p.hours_hhmm }} ({{ p.percent }}%)"></div>
-                    {% endfor %}
-                </div>
-                <div class="pos-chips">
-                    {% for p in position_breakdown %}
-                    <div class="pos-chip" style="border-left:3px solid {{ p.color }};" title="{{ p.name }} ({{ p.sessions }} sessions)">
-                        <span>{{ p.icon }}</span>
-                        <b>{{ p.code }}</b>
-                        <span class="mono">{{ p.hours_hhmm }}</span>
-                        <span style="color:var(--text-muted);font-size:10px;">{{ p.percent }}%</span>
-                    </div>
-                    {% endfor %}
-                </div>
-                {% endif %}
-
-                {% if top_callsigns %}
-                <div>
-                    {% for c in top_callsigns[:4] %}
-                    <div class="cs-mini-row">
-                        <div>
-                            <span class="pos-tag" style="background:{{ c.pos_color }};">{{ c.position }}</span>
-                            <b class="mono">{{ c.callsign }}</b>
-                        </div>
-                        <span style="color:var(--text-muted);"><b class="mono" style="color:var(--text);">{{ c.hours_hhmm }}</b> · {{ c.sessions }}s</span>
-                    </div>
-                    {% endfor %}
-                </div>
-                {% else %}
-                <div style="color:var(--text-muted);padding:12px 0;text-align:center;">No callsigns in {{ mode_label }}.</div>
-                {% endif %}
-            </div>
-        </div>
-
-        <!-- Column 3: 12-Month Activity Heatmap & Streak -->
+        <!-- Column 2: 12-Month Activity Heatmap & Streak -->
         <div class="card-panel bento-card bento-heatmap">
             <div>
                 <div class="card-head-compact">
@@ -1542,6 +1582,65 @@ body.period-hl .heatmap-cell:not(.in-period):not(.empty):not(.legend-box) {
                 </div>
             </div>
         </div>
+
+        <!-- Column 3 (Right of 12M Activity): Collapsible Slide-Out Positions & Top Callsigns -->
+        {% if position_breakdown or top_callsigns %}
+        <div class="pos-side" id="pos-drawer">
+            <button type="button" class="pos-side-collapsed-tab" onclick="togglePosDrawer()" title="Show Positions &amp; Top Callsigns">
+                <span style="font-size:15px;">📡</span>
+                <span class="pos-side-vtext">Positions &amp; Callsigns</span>
+                <span class="pos-side-arrow">◂</span>
+            </button>
+
+            <div class="pos-side-expanded">
+                <div>
+                    <div class="card-head-compact">
+                        <h6>📡 Positions &amp; Top Callsigns</h6>
+                        <div class="d-flex align-items-center gap-1">
+                            {% if all_callsigns|length > 4 %}
+                            <button type="button" class="mini-link-btn" onclick="document.getElementById('callsigns-modal').classList.add('show')">All {{ all_callsigns|length }}</button>
+                            {% endif %}
+                            <button type="button" class="mini-link-btn" onclick="togglePosDrawer()" title="Hide panel">Hide ▸</button>
+                        </div>
+                    </div>
+
+                    {% if position_breakdown %}
+                    <div class="pos-bar">
+                        {% for p in position_breakdown %}
+                        <div class="pos-segment" style="width:{{ p.percent }}%;background:{{ p.color }};" title="{{ p.icon }} {{ p.code }} ({{ p.name }}): {{ p.hours_hhmm }} ({{ p.percent }}%)"></div>
+                        {% endfor %}
+                    </div>
+                    <div class="pos-chips">
+                        {% for p in position_breakdown %}
+                        <div class="pos-chip" style="border-left:3px solid {{ p.color }};" title="{{ p.name }} ({{ p.sessions }} sessions)">
+                            <span>{{ p.icon }}</span>
+                            <b>{{ p.code }}</b>
+                            <span class="mono">{{ p.hours_hhmm }}</span>
+                            <span style="color:var(--text-muted);font-size:10px;">{{ p.percent }}%</span>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% endif %}
+
+                    {% if top_callsigns %}
+                    <div>
+                        {% for c in top_callsigns[:4] %}
+                        <div class="cs-mini-row">
+                            <div>
+                                <span class="pos-tag" style="background:{{ c.pos_color }};">{{ c.position }}</span>
+                                <b class="mono">{{ c.callsign }}</b>
+                            </div>
+                            <span style="color:var(--text-muted);"><b class="mono" style="color:var(--text);">{{ c.hours_hhmm }}</b> · {{ c.sessions }}s</span>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% else %}
+                    <div style="color:var(--text-muted);padding:12px 0;text-align:center;">No callsigns in {{ mode_label }}.</div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        {% endif %}
 
     </section>
     {% endif %}
@@ -1609,7 +1708,11 @@ body.period-hl .heatmap-cell:not(.in-period):not(.empty):not(.legend-box) {
 
             <div>
                 <div class="d-flex justify-content-between align-items-baseline mb-1" style="font-size:11.5px;">
-                    <span><b class="mono" style="font-size:13.5px;color:var(--text);">{{ i.hours_hhmm }}</b> <span class="mono" style="color:var(--text-muted);">/ {{ i.minimum_hhmm }}</span></span>
+                    <span>
+                        <b class="mono" style="font-size:13.5px;color:var(--text);">{{ i.hours_hhmm }}</b>
+                        <span class="mono" style="color:var(--text-muted);">/ {{ i.minimum_hhmm }}</span>
+                        {% if i.verified_note %}<span class="verified-note">({{ i.verified_note|lower }})</span>{% endif %}
+                    </span>
                     <span class="mono" style="color:var(--text-muted);">{{ i.min_pct }}%</span>
                 </div>
                 <div class="progress">
@@ -1711,49 +1814,6 @@ body.period-hl .heatmap-cell:not(.in-period):not(.empty):not(.legend-box) {
     </div>
 </div>
 
-<!-- 50% Rule "What-If" Simulator Modal -->
-<div id="sim-modal" class="cs-modal" onclick="if(event.target===this)this.classList.remove('show')">
-    <div class="cs-modal-box">
-        <div class="d-flex justify-content-between align-items-center mb-2">
-            <h6 class="m-0" style="font-weight:700;">🧮 50% Rule "What-If" Simulator</h6>
-            <button class="modal-close-btn" type="button" onclick="document.getElementById('sim-modal').classList.remove('show')">✕</button>
-        </div>
-        <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">
-            Plan upcoming ATC sessions and test how they affect your <b>{{ period_stats.home_name or 'Home' }}</b> 50% ratio.
-        </p>
-        <div class="sim-control">
-            <div class="d-flex justify-content-between mb-1">
-                <span>Add to <b>Home ({{ period_stats.home_name or 'Home' }})</b>:</span>
-                <b class="mono" id="sim-home-add-lbl">+00:00</b>
-            </div>
-            <input type="range" id="sim-home-range" min="0" max="1200" step="15" value="0" oninput="updateSimulator()">
-        </div>
-        <div class="sim-control">
-            <div class="d-flex justify-content-between mb-1">
-                <span>Add to <b>Visiting divisions</b>:</span>
-                <b class="mono" id="sim-vis-add-lbl">+00:00</b>
-            </div>
-            <input type="range" id="sim-vis-range" min="0" max="1200" step="15" value="0" oninput="updateSimulator()">
-        </div>
-        <div class="split-meter-box" id="sim-result-box" style="margin-bottom:0;">
-            <div class="d-flex justify-content-between mb-1">
-                <span>Simulated Home Share: <b class="mono" id="sim-pct">0%</b></span>
-                <span id="sim-badge" class="status-pill ok">OK</span>
-            </div>
-            <div class="split-meter-bar">
-                <div class="split-home-fill meets" id="sim-bar" style="width:50%;"></div>
-                <div class="split-50-marker"></div>
-            </div>
-            <div class="d-flex justify-content-between mt-1" style="font-size:11.5px;color:var(--text-muted);">
-                <span>Home: <b class="mono" id="sim-home-tot">00:00</b></span>
-                <span id="sim-margin-txt"></span>
-                <span>Visiting: <b class="mono" id="sim-vis-tot">00:00</b></span>
-            </div>
-        </div>
-        <button type="button" class="mini-link-btn mt-2 align-self-end" onclick="resetSimulator()">Reset sliders</button>
-    </div>
-</div>
-
 <!-- Day Activity Modal -->
 <div id="day-modal" class="cs-modal" onclick="if(event.target===this)this.classList.remove('show')">
     <div class="cs-modal-box">
@@ -1770,19 +1830,20 @@ var CURRENT_CID = "{{ cur_cid }}";
 var CURRENT_EXCLUDED = {{ excluded|list|tojson }};
 var CURRENT_PINNED = {{ pinned|list|tojson }};
 var CURRENT_HOME = {{ home_override|tojson }};
-var BASE_HOME_MIN = {{ period_stats.home_minutes|default(0) }};
-var BASE_VIS_MIN = {{ period_stats.visiting_minutes|default(0) }};
 
-// 1. Strict Automatic Day/Night Theme (07:00-18:59 Light, 19:00-06:59 Dark)
-function syncTimeOfDayTheme() {
-    var h = new Date().getHours();
-    var isDay = (h >= 7 && h < 19);
-    document.documentElement.setAttribute("data-theme", isDay ? "light" : "dark");
+// 1. Automatic Browser/System Color Scheme (prefers-color-scheme)
+function syncBrowserTheme() {
+    var isLight = !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches);
+    document.documentElement.setAttribute("data-theme", isLight ? "light" : "dark");
     document.documentElement.classList.remove("preload-light");
-    document.body.classList.toggle("light", isDay);
+    document.body.classList.toggle("light", isLight);
 }
-syncTimeOfDayTheme();
-setInterval(syncTimeOfDayTheme, 60000);
+syncBrowserTheme();
+if (window.matchMedia) {
+    var mqTheme = window.matchMedia("(prefers-color-scheme: light)");
+    if (mqTheme.addEventListener) mqTheme.addEventListener("change", syncBrowserTheme);
+    else if (mqTheme.addListener) mqTheme.addListener(syncBrowserTheme);
+}
 
 // 2. Cookie Preferences Helper (vatsim_prefs, 365 days)
 function readPrefsCookie() {
@@ -1937,43 +1998,11 @@ function setPeriodHighlight(on) {
     var p = readPrefsCookie(); p.hl = on ? "1" : "0"; writePrefsCookie(p);
 }
 
-// 7. 50% What-If Simulator
-function fmtHHMM(mins) {
-    var t = Math.round(mins);
-    var h = Math.floor(t / 60), m = t % 60;
-    return (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m;
-}
-function openSimulator() {
-    updateSimulator();
-    document.getElementById("sim-modal").classList.add("show");
-}
-function resetSimulator() {
-    document.getElementById("sim-home-range").value = 0;
-    document.getElementById("sim-vis-range").value = 0;
-    updateSimulator();
-}
-function updateSimulator() {
-    var addH = parseInt(document.getElementById("sim-home-range").value || "0", 10);
-    var addV = parseInt(document.getElementById("sim-vis-range").value || "0", 10);
-    document.getElementById("sim-home-add-lbl").textContent = "+" + fmtHHMM(addH);
-    document.getElementById("sim-vis-add-lbl").textContent = "+" + fmtHHMM(addV);
-    var hTot = BASE_HOME_MIN + addH;
-    var vTot = BASE_VIS_MIN + addV;
-    var all = hTot + vTot;
-    var pct = all > 0 ? Math.round((hTot / all) * 1000) / 10 : 0;
-    var ok = hTot >= vTot && all > 0;
-    document.getElementById("sim-pct").textContent = pct + "%";
-    document.getElementById("sim-home-tot").textContent = fmtHHMM(hTot);
-    document.getElementById("sim-vis-tot").textContent = fmtHHMM(vTot);
-    var bar = document.getElementById("sim-bar");
-    bar.style.width = pct + "%";
-    bar.className = "split-home-fill " + (ok ? "meets" : "below");
-    var badge = document.getElementById("sim-badge");
-    badge.className = "status-pill " + (ok ? "ok" : "bad");
-    badge.textContent = ok ? "✓ Above 50%" : "✕ Below 50%";
-    document.getElementById("sim-margin-txt").textContent = ok
-        ? ("Buffer: +" + fmtHHMM(hTot - vTot))
-        : ("Need +" + fmtHHMM(vTot - hTot) + " Home");
+// 7. Collapsible Right-Side Positions & Top Callsigns Panel
+function togglePosDrawer() {
+    var dr = document.getElementById("pos-drawer");
+    if (!dr) return;
+    dr.classList.toggle("open");
 }
 
 // 8. Share URL (builds full standalone link so recipients see exact state)
@@ -2167,8 +2196,8 @@ async function exportPDF() {
                 html.push('</div>');
                 if (R.goalCalc && R.goalCalc.needed_min > 0) {
                     html.push('<div style="font-size:11px;color:#334155;background:#f1f5f9;border-radius:6px;padding:7px 9px;"><b>Total needed to fulfill all rules: ' + escHtml(R.goalCalc.needed_hhmm) + '</b>');
-                    if (R.goalCalc.visiting_need_hhmm !== "00:00") html.push('<div>• 3h in visiting divisions: <b>' + escHtml(R.goalCalc.visiting_need_hhmm) + '</b></div>');
-                    if (R.goalCalc.home_for_50_total_hhmm !== "00:00") html.push('<div>• Extra in Home after all 3h: <b>' + escHtml(R.goalCalc.home_for_50_total_hhmm) + '</b></div>');
+                    if (R.goalCalc.visiting_need_hhmm !== "00:00") html.push('<div>• Min. in visiting divisions: <b>' + escHtml(R.goalCalc.visiting_need_hhmm) + '</b></div>');
+                    if (R.goalCalc.home_for_50_total_hhmm !== "00:00") html.push('<div>• Extra in Home after all mins: <b>' + escHtml(R.goalCalc.home_for_50_total_hhmm) + '</b></div>');
                     html.push('</div>');
                 } else if (R.goalCalc && R.goalCalc.visiting_afford_min > 0) {
                     html.push('<div style="font-size:11px;color:#15803d;background:#dcfce7;border-radius:6px;padding:7px 9px;">All requirements met! Can control <b>+' + escHtml(R.goalCalc.visiting_afford_hhmm) + '</b> in visiting divisions and remain ≥50% Home.</div>');
@@ -2212,7 +2241,8 @@ async function exportPDF() {
                     html.push('<div style="font-weight:700;font-size:12.5px;">' + escHtml(d.name) + (d.is_home ? ' <span style="background:#dbeafe;color:#1d4ed8;font-size:9.5px;padding:1px 5px;border-radius:4px;margin-left:4px;">HOME</span>' : '') + '</div>');
                     html.push('<span style="background:' + badgeBg + ';color:' + badgeFg + ';font-size:10px;font-weight:700;padding:1px 7px;border-radius:99px;">' + escHtml(badgeTxt) + '</span>');
                     html.push('</div>');
-                    html.push('<div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;"><span><b>' + escHtml(d.hours_hhmm) + '</b> / ' + escHtml(d.minimum_hhmm) + '</span><span style="color:#64748b;">' + d.min_pct + '%</span></div>');
+                    var verHtml = d.verified_note ? (' <span style="color:#94a3b8;font-size:8.5px;font-weight:400;font-style:italic;margin-left:3px;">(' + escHtml(d.verified_note.toLowerCase()) + ')</span>') : '';
+                    html.push('<div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:3px;"><span><b>' + escHtml(d.hours_hhmm) + '</b> / ' + escHtml(d.minimum_hhmm) + verHtml + '</span><span style="color:#64748b;">' + d.min_pct + '%</span></div>');
                     html.push('<div style="height:6px;background:#e2e8f0;border-radius:99px;overflow:hidden;margin-bottom:6px;"><div style="height:100%;width:' + Math.min(100, d.min_pct) + '%;background:' + borderCol + ';"></div></div>');
                     html.push('<div style="display:flex;justify-content:space-between;font-size:10.5px;color:#475569;"><span>Share: <b>' + d.percent + '%</b></span><span>Exp: <b>' + escHtml(d.expiry) + '</b></span><span>Last: <b>' + escHtml(d.last_controlled) + '</b></span></div>');
                     if (d.callsigns && d.callsigns.length) {
